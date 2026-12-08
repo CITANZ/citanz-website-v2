@@ -1,16 +1,24 @@
 #!/usr/bin/env bash
-# Deploy/refresh dev.cita.org.nz. Runs ON the nonprod EC2 as root (via SSM).
+# Deploy/refresh a nonprod website. Runs ON the target EC2 as root (via SSM).
 # Usage: scripts/deploy-dev.sh [--load-data DATE]
 #   --load-data DATE   also (re)load desensitised DB + assets from S3 (first run)
-# Secrets come from Parameter Store /citanz/dev (instance role can read only that path).
+# DOMAIN, PARAMETER_PATH, REGION, MAIL_FROM and ENABLE_DAILY_TASKS may be set.
+# Secrets come from Parameter Store; the instance role must be allowed to read the path.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-DOMAIN=dev.cita.org.nz
-REGION=ap-southeast-2
+DOMAIN="${DOMAIN:-dev.cita.org.nz}"
+PARAMETER_PATH="${PARAMETER_PATH:-/citanz/dev}"
+REGION="${REGION:-ap-southeast-2}"
+MAIL_FROM="${MAIL_FROM:-noreply@$DOMAIN}"
+ENABLE_DAILY_TASKS="${ENABLE_DAILY_TASKS:-true}"
+[[ "$DOMAIN" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || { echo 'Invalid DOMAIN' >&2; exit 1; }
+[[ "$PARAMETER_PATH" =~ ^(/[a-zA-Z0-9_.-]+)+$ ]] || { echo 'Invalid PARAMETER_PATH' >&2; exit 1; }
+[[ "$MAIL_FROM" =~ ^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+$ ]] || { echo 'Invalid MAIL_FROM' >&2; exit 1; }
+[[ "$ENABLE_DAILY_TASKS" == true || "$ENABLE_DAILY_TASKS" == false ]] || { echo 'Invalid ENABLE_DAILY_TASKS' >&2; exit 1; }
 LOAD_DATE=""
 [ "${1:-}" = "--load-data" ] && LOAD_DATE=${2:?date}
 
-param(){ aws ssm get-parameter --region $REGION --with-decryption --name "/citanz/dev/$1" --query Parameter.Value --output text; }
+param(){ aws ssm get-parameter --region "$REGION" --with-decryption --name "$PARAMETER_PATH/$1" --query Parameter.Value --output text; }
 # Optional parameter: empty if it does not exist; any other error stops the deploy.
 param_opt(){
   local out
@@ -23,14 +31,14 @@ echo "== .env from Parameter Store"
 umask 077
 DBPW=$(param SS_DATABASE_PASSWORD); ADMINPW=$(param SS_DEFAULT_ADMIN_PASSWORD)
 OAUTH=$(param OAUTH_ENCRYPTION_KEY); GATEPW=$(param BASIC_AUTH_PASSWORD)
-# Mail is on once /citanz/dev/SS_SEND_ALL_EMAILS_TO exists. While SES is in the
+# Mail is on once PARAMETER_PATH/SS_SEND_ALL_EMAILS_TO exists. While SES is in the
 # sandbox, every dev mail goes to that one verified test inbox.
 MAIL_TO=$(param_opt SS_SEND_ALL_EMAILS_TO)
 # Stripe: JSON {"public":"pk_...","apiKey":"sk_..."}, read by the site as env "Stripe".
 STRIPE=$(param Stripe)
 case $STRIPE in
-  *sk_live_*|*pk_live_*) echo "refusing to deploy: /citanz/dev/Stripe holds a live key" >&2; exit 1 ;;
-  *\'*) echo "refusing to deploy: /citanz/dev/Stripe contains a single quote" >&2; exit 1 ;;
+  *sk_live_*|*pk_live_*) echo "refusing to deploy: $PARAMETER_PATH/Stripe holds a live key" >&2; exit 1 ;;
+  *\'*) echo "refusing to deploy: $PARAMETER_PATH/Stripe contains a single quote" >&2; exit 1 ;;
 esac
 cat > .env <<ENV
 SS_DATABASE_CLASS="MySQLDatabase"
@@ -45,7 +53,7 @@ SS_TRUSTED_PROXY_IPS="*"
 SS_DEFAULT_ADMIN_USERNAME="admin"
 SS_DEFAULT_ADMIN_PASSWORD="$ADMINPW"
 SS_SEND_ALL_EMAILS_TO="${MAIL_TO:-dev-null@example.com}"
-SS_SEND_ALL_EMAILS_FROM="noreply@$DOMAIN"
+SS_SEND_ALL_EMAILS_FROM="$MAIL_FROM"
 OAUTH_ENCRYPTION_KEY="$OAUTH"
 Stripe='$STRIPE'
 ENV
@@ -54,7 +62,7 @@ if [ -n "$MAIL_TO" ]; then
   echo "SS_SES_REGION=\"$REGION\"" >> .env
   echo "mail: SES API, all mail goes to the SS_SEND_ALL_EMAILS_TO address"
 else
-  echo "mail: off (no /citanz/dev/SS_SEND_ALL_EMAILS_TO yet)"
+  echo "mail: off (no $PARAMETER_PATH/SS_SEND_ALL_EMAILS_TO yet)"
 fi
 # root + www-data (gid 33 in the web container) only
 chown 0:33 .env && chmod 640 .env
@@ -135,7 +143,7 @@ $C exec -T web vendor/bin/sake dev/build flush=all >/dev/null
 $C up -d --force-recreate caddy
 
 # Daily tasks, once scripts/install-cron.sh is in (the daily tasks PR).
-if [ -x scripts/install-cron.sh ]; then
+if [ "$ENABLE_DAILY_TASKS" = true ] && [ -x scripts/install-cron.sh ]; then
   echo "== daily tasks (systemd timers)"
   scripts/install-cron.sh "-f docker-compose.yml -f docker-compose.dev.yml"
 fi
