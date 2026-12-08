@@ -78,6 +78,14 @@ umask 022
 
 C="docker compose -f docker-compose.yml -f docker-compose.dev.yml"
 
+echo "== prepare application log"
+# The repository is bind-mounted into the web container. Apache runs as
+# www-data (UID/GID 33), so it needs a writable log even when the checkout
+# and deployment script are owned by root. Preserve existing log contents.
+touch silverstripe.log
+chown 33:33 silverstripe.log
+chmod 640 silverstripe.log
+
 echo "== metadata guard"
 # The instance allows 2 network hops to the EC2 metadata service (infra/dev-ec2.yml)
 # so the web container can use the instance role. Only web (fixed IP in
