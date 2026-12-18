@@ -40,7 +40,7 @@ SS_DATABASE_PASSWORD="$DBPW"
 SS_DATABASE_NAME="citanz"
 SS_ERROR_LOG="silverstripe.log"
 SS_ENVIRONMENT_TYPE="test"
-SS_BASE_URL="https://$DOMAIN"
+SS_BASE_URL="https://$DOMAIN/"
 SS_TRUSTED_PROXY_IPS="*"
 SS_DEFAULT_ADMIN_USERNAME="admin"
 SS_DEFAULT_ADMIN_PASSWORD="$ADMINPW"
@@ -108,6 +108,10 @@ if ! swapon --show | grep -q /swapfile; then
   swapon /swapfile; grep -q /swapfile /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 echo "== build + start"
+# The site's log file (SS_ERROR_LOG). The web server runs as www-data (33) and
+# cannot create files in the checkout; without this file every logged warning
+# or error turns into a fatal error (HTTP 500).
+touch silverstripe.log && chown 33:33 silverstripe.log && chmod 640 silverstripe.log
 $C build web
 $C up -d database web
 $C exec -T web sh docker/composer-seed/seed.sh
@@ -134,9 +138,9 @@ $C exec -T web composer vendor-expose 2>&1 | tail -1
 $C exec -T web vendor/bin/sake dev/build flush=all >/dev/null
 $C up -d --force-recreate caddy
 
-# Daily tasks, once scripts/install-cron.sh is in (the daily tasks PR).
-if [ -x scripts/install-cron.sh ]; then
-  echo "== daily tasks (systemd timers)"
-  scripts/install-cron.sh "-f docker-compose.yml -f docker-compose.dev.yml"
+# The daily tasks email members, so a deploy never turns them on. Turn them on
+# once, when the site is ready; later deploys keep them as they are.
+if ! systemctl is-enabled --quiet citanz-expiry-reminder.timer 2>/dev/null; then
+  echo "note: daily tasks are off. To turn them on: scripts/install-cron.sh \"-f docker-compose.yml -f docker-compose.dev.yml\""
 fi
 echo "done -> https://$DOMAIN"
