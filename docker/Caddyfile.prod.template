@@ -1,16 +1,11 @@
 # Rendered by scripts/deploy-prod.sh into .local/Caddyfile (not in git).
 #
-# Visitors reach this server directly. Caddy ignores any X-Forwarded-For they
-# send, so the site sees their real IP. If CloudFront is put in front later,
-# only CloudFront may reach the server, and its X-Forwarded-For must be trusted
-# here (servers > trusted_proxies).
+# This origin is reached through CloudFront; configure trusted proxies before
+# relying on forwarded client IP addresses for security decisions.
 
 # The certificate for each name comes from Let's Encrypt, once the name points
 # to this server.
-__APEX__ {
-	redir https://__DOMAIN__{uri} permanent
-}
-
 __DOMAIN__ {
+	__TLS__
 	reverse_proxy web:80
 }

@@ -31,6 +31,7 @@ services:
       - "443:443"
     volumes:
       - ./.local/Caddyfile:/etc/caddy/Caddyfile:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
       - caddy-data:/data
       - caddy-config:/config
 
